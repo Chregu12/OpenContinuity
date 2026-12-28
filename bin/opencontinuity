@@ -1,0 +1,32 @@
+#!/bin/bash
+set -eu
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+case "$*" in
+  list) [ "$#" = 1 ] || exit 2 ;;
+  "mirror "*) [ "$#" = 2 ] && [ -n "$2" ] || exit 2 ;;
+  *) fail 'Usage: opencontinuity list | mirror SERIAL' ;;
+esac
+command -v adb >/dev/null || fail 'Install adb: brew install --cask android-platform-tools'
+# Re-read the transport table on every invocation, including just before launch.
+raw=$(adb devices -l) || fail 'Cannot query adb. Check the USB connection and adb server.'
+rows=$(printf '%s\n' "$raw" | awk '
+  /^List of devices attached/ {ready=1; next}
+  ready && NF>=2 && $1!="*" {
+    model="unknown"
+    for(i=3;i<=NF;i++) if($i~/^model:/) model=substr($i,7)
+    printf "%s\t%s\t%s\n",$1,$2,model
+  }')
+[ -n "$rows" ] || fail 'No devices. Connect an unlocked phone with USB debugging enabled.'
+if [ "$1" = list ]; then
+  printf '%s\n' "$rows"
+  exit 0
+fi
+state=$(printf '%s\n' "$rows" | SERIAL="$2" awk -F '\t' '("s"$1)==("s"ENVIRON["SERIAL"]) {print $2}')
+case "$state" in
+  device) ;;
+  unauthorized) fail 'Unlock the phone and approve USB debugging on this Mac.' ;;
+  offline) fail 'Device offline. Reconnect the cable and refresh.' ;;
+  *) fail 'Device unavailable or ambiguous. Refresh and select a single device.' ;;
+esac
+command -v scrcpy >/dev/null || fail 'Install scrcpy: brew install scrcpy'
+exec scrcpy --serial "$2" --window-title OpenContinuity
